@@ -1,0 +1,24 @@
+.env
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.coverage
+node_modules/
+dist/
+backend/data/
+data/
+backups/
+*.egg-info/
+playwright-report/
+test-results/
+
+# Environnements virtuels Python
+.venv/
+venv/
+backend/.venv/
+
+# Fichiers temporaires et journaux
+*.log
+.mypy_cache/
+.pyright/

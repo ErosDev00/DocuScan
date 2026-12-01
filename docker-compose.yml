@@ -1,0 +1,102 @@
+# DocuScan : pile complète (base, file d'attente, migrations, API, worker OCR, interface web).
+# Démarrage : cp .env.example .env && docker compose up --build
+
+x-backend-env: &backend-env
+  ENV: ${ENV:-dev}
+  DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-docuscan}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-docuscan}
+  REDIS_URL: redis://redis:6379/0
+  QUEUE_MODE: rq
+  SECRET_KEY: ${SECRET_KEY}
+  COOKIE_SECURE: ${COOKIE_SECURE:-false}
+  ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8080}
+  ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-true}
+  TRUST_PROXY: "true"
+  ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+  ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+  MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-25}
+  MAX_PAGES: ${MAX_PAGES:-200}
+  USER_QUOTA_MB: ${USER_QUOTA_MB:-500}
+  RETENTION_DAYS: ${RETENTION_DAYS:-0}
+  OCR_LANGUAGES: ${OCR_LANGUAGES:-fra,eng}
+  DEFAULT_OCR_LANGUAGE: ${DEFAULT_OCR_LANGUAGE:-fra}
+  OCR_DPI: ${OCR_DPI:-200}
+  JOB_MAX_ATTEMPTS: ${JOB_MAX_ATTEMPTS:-3}
+  STALE_JOB_SECONDS: ${STALE_JOB_SECONDS:-180}
+  STORAGE_DIR: /data/storage
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-docuscan}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-docuscan}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-docuscan} -d ${POSTGRES_DB:-docuscan}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    build: ./backend
+    image: docuscan-backend
+    environment: *backend-env
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    image: docuscan-backend
+    restart: unless-stopped
+    environment: *backend-env
+    volumes:
+      - storage:/data/storage
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  worker:
+    image: docuscan-backend
+    restart: unless-stopped
+    environment: *backend-env
+    command: ["python", "-m", "app.workers.run"]
+    volumes:
+      - storage:/data/storage
+    mem_limit: 2g
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    depends_on:
+      - api
+
+volumes:
+  pgdata:
+  redisdata:
+  storage:
